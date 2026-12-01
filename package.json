@@ -2,21 +2,18 @@
   "name": "dailyearly-whatsapp-status",
   "version": "1.0.0",
   "description": "Automated WhatsApp Status bot for year progress",
-  "main": "src/upload.js",
+  "main": "src/scheduler.js",
   "scripts": {
-    "start": "node src/upload.js",
+    "start": "node src/scheduler.js",
     "test": "node --test",
-    "post": "node src/upload.js",
-    "post:now": "node src/upload.js --now",
-    "generate": "node src/generate.js",
-    "daily": "node src/upload.js",
-    "daily:now": "node src/upload.js --now"
+    "post:now": "node src/post-job.js --force",
+    "login": "node src/post-job.js --login-only",
+    "generate": "node src/generate.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "latest",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
     "canvas": "^3.2.3",
     "dotenv": "^18.0.1",
-    "node-schedule-tz": "^1.2.1-4",
     "pino": "^9.0.0",
     "qrcode-terminal": "^0.12.0",
     "sharp": "^0.35.4"

@@ -6,3 +6,6 @@ jwst
 .wwebjs_auth
 .env
 .baileys_auth
+.baileys_auth.bak
+state/
+logs/

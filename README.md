@@ -1,52 +1,74 @@
 # DailyEarly: WhatsApp Year Progress Status Bot
 
-DailyEarly generates a year-progress image and publishes it as a WhatsApp status.
+DailyEarly generates a year-progress image and publishes it as a WhatsApp status reliably every midnight.
+
+## Architecture
+
+DailyEarly uses a decoupled architecture designed for near-zero failure rates and minimal device active time:
+
+1. **Lightweight Always-On Scheduler (`src/scheduler.js`)**
+   - Keeps no open WhatsApp socket, consuming negligible CPU and memory.
+   - Evaluates clock and state every 30s in Asia/Jakarta (WIB, UTC+7).
+   - Computes daily target time (midnight + 0–60 min anti-detection jitter) and fixes it in `state/state.json`.
+   - Restarts do not trigger duplicate posts or reshuffle jitter.
+
+2. **Short-Lived Status Post Job (`src/post-job.js`)**
+   - Spawns only when it is time to post.
+   - Device connects with `markOnlineOnConnect: false` and presence set to `unavailable`.
+   - Your linked device is **active only for ~3–5 minutes per day** (instead of 24/7).
+   - Pulls a fresh daily snapshot of your WhatsApp address book so newly added/deleted contacts are automatically reflected in your status audience.
+   - Listens for a verified WhatsApp server ACK. Success is only marked when the server confirms delivery.
+   - Reuses an idempotent `messageId` and cached image across retries if retrying on the same day.
+   - Lingers for 3 minutes after posting to answer decryption retry requests from recipient devices, backed by a persistent message store.
+   - Follow-up session: briefly connects for ~2 minutes at +45 minutes after posting to answer late recipient retry requests.
+   - Retries failed attempts with backoff (1m, 2m, 5m, 10m) throughout the day until 23:59 WIB.
 
 ## Setup
 
-Requires Node.js >= 18 and the dependencies in `package.json`.
+Requires Node.js >= 18 and dependencies in `package.json`.
 
 ```bash
 npm install
+npm test
 npm start
 ```
 
-Scan the terminal QR code on first login. Credentials are stored in `.baileys_auth`.
+If setting up for the first time or re-pairing after a logout:
 
-## 24/7 operation
+```bash
+npm run login
+```
 
-Keep one instance of `node src/upload.js` (or `npm start`) running continuously.
+Scan the terminal QR code. Credentials are saved in `.baileys_auth` and backed up to `.baileys_auth.bak`.
 
-- Generates and uploads a fresh image after WhatsApp connects on **every process start**.
-- Generates and uploads again once daily at a random time between **00:00-01:00 (midnight + 0-60 min jitter)** to avoid bot detection.
-- Hardcodes **Asia/Jakarta (WIB, UTC+7)** for scheduling and image year-progress calculations, overriding the server/panel timezone. Midnight means 12 AM, not 12 PM.
-- Reconnects automatically after temporary disconnections, without posting again just because it reconnected.
-- If disconnected at midnight, queues one fresh upload for reconnection, not one per missed day.
-- Uploads cannot overlap. Generation or send errors are logged; the next scheduled attempt remains active. Uncertain sends are not automatically retried, to avoid duplicates.
-- No longer stops the Pterodactyl server or exits after posting. A logged-out session still exits with an error and requires re-authentication.
+## Pterodactyl / 24/7 Server Deployment
 
-Daily scheduling follows calendar midnight plus a uniform random 0-60 min delay, not 24 hours from startup. The first jittered upload can therefore be less than 24 hours after the startup upload, and consecutive daily posts land 23-25h apart. Asia/Jakarta does not observe daylight saving time. Restarting the process intentionally triggers another startup upload.
-
-### Pterodactyl
-
-1. Set the startup command to `node src/upload.js` or `npm start`.
-2. Disable the old scheduled start/stop/restart tasks for this bot.
-3. No `TZ` panel setting is required: the code forces `Asia/Jakarta`. Check the logged next-upload time for midnight with `GMT+0700`.
-4. Start the server and leave it running. Restart after deploying code changes. Do not launch multiple instances.
-
-The previous hardcoded Pterodactyl power API credential is no longer needed and has been removed from the script. Revoke or rotate that credential in the panel.
+1. Set the server startup command to `npm start` (or `node src/scheduler.js`).
+2. Server/panel timezone does not matter; scheduling is hardcoded to `Asia/Jakarta` (WIB, UTC+7).
+3. Daily activity logs are stored in `logs/YYYY-MM-DD.log`.
 
 ## Commands
 
-- `npm start`, `npm run post`, `npm run daily`: start the continuously running bot.
-- `npm run post:now`, `npm run daily:now`: compatibility aliases; startup already uploads immediately, and the process stays running.
-- `npm run generate`: generate `final_status.jpg` without uploading.
-- `npm test`: run mocked scheduling and connection tests without contacting WhatsApp.
+- `npm start`: starts the 24/7 scheduler.
+- `npm run post:now`: immediately forces image generation and status posting.
+- `npm run login`: opens an interactive session to scan QR code and pair.
+- `npm run generate`: generates `final_status.jpg` without posting.
+- `npm test`: executes the automated test suite.
 
-## Files
+## Project Structure
 
-- `src/generate.js`: year-progress calculation and image generation using Canvas and Sharp.
-- `src/upload.js`: WhatsApp authentication, reconnection, uploads, and midnight scheduling.
-- `assets/`: fonts, overlays, textures, and fallback background.
-- `final_status.jpg`: generated output, refreshed before each upload.
-- `.baileys_auth/`: saved WhatsApp credentials; keep private.
+- `src/scheduler.js`: lightweight scheduler and process supervisor.
+- `src/post-job.js`: short-lived child process executing the post workflow.
+- `src/generate.js`: canvas and sharp image generator.
+- `src/lib/`:
+  - `config.js`: paths, durations, and timeouts.
+  - `time.js`: timezone-independent WIB time calculations.
+  - `state.js`: atomic state persistence and PID lock management.
+  - `auth-state.js`: atomic, crash-proof multi-file auth with backup and restore.
+  - `message-store.js`: persistent 48h message store to serve decryption retry receipts.
+  - `audience.js`: live WhatsApp address book synchronization with cached fallback.
+  - `whatsapp.js`: connection management, readiness gate, and server ACK verification.
+  - `post-status.js`: status broadcasting and delivery receipt tracker.
+- `state/`: persisted state (`state.json`, `audience.json`, `sent-messages.json`).
+- `logs/`: daily operational logs.
+- `assets/`: fonts, overlays, textures, and fallback background image.
